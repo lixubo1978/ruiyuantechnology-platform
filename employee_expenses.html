@@ -24,10 +24,16 @@ th{position:sticky;top:0;background:#eaf1eb}td.memo{white-space:normal;min-width
 .num{text-align:right}tr:hover{background:#f6faf6}.link{color:#006a55;background:none;border:none;padding:0;text-decoration:underline;text-underline-offset:4px}
 small,p{color:#556960;font-size:14px}p{margin:10px 0}#notice,.warn{color:#994919}#group{width:auto;margin:0}
 @media(max-width:830px){form,.stats{grid-template-columns:repeat(2,1fr)}main{padding:14px 3%}form{padding:10px;gap:8px}.stats div{padding:10px}button{padding:7px 9px}}
+dialog{width:min(480px,94vw);border:0;border-radius:10px;padding:24px;color:inherit;overflow-wrap:anywhere}
+dialog::backdrop{background:#092d2677}dialog .bar,dialog .pair,dialog textarea{margin-bottom:16px}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+textarea{width:100%;padding:10px;box-sizing:border-box;font:inherit;border:1px solid #bfcec7}
+.claim{cursor:pointer}.claim:hover{background:#eef7ec}
+#paySubmit{width:100%}button:disabled{opacity:.55}
 </style>
 <header><nav><b>瑞渊办公</b><a href="wholemanagement.html">← 返回管理工作台</a></nav></header>
 <main>
-<div class="bar"><h1>员工费用查询</h1><button id="refresh">刷新数据</button></div>
+<div class="bar"><h1>员工费用查询</h1><div class="actions"><button id="payOpen" class="primary" disabled>每月发工资</button><button id="pending" disabled>待审批报销</button><button id="refresh">刷新数据</button></div></div>
 <p role="status" id="notice"></p>
 <div id="report" hidden>
 <form id="filters">
@@ -50,9 +56,25 @@ small,p{color:#556960;font-size:14px}p{margin:10px 0}#notice,.warn{color:#994919
 </section>
 <section>
 <div class="bar"><h2 id="title">费用明细</h2><button id="export">导出全部筛选明细 CSV</button></div>
-<div class="scroll"><table><thead><tr><th>归属月</th><th>员工</th><th>类型</th><th class="num">金额（元）</th><th>状态</th><th>报销日 / 付款日</th><th>费用说明</th><th>记录编号</th></tr></thead><tbody id="rows"></tbody></table></div>
+<div class="scroll"><table><thead><tr><th>归属月</th><th>员工</th><th>类型</th><th class="num">金额（元）</th><th>状态</th><th>报销日 / 付款日</th><th>费用说明</th><th>操作</th></tr></thead><tbody id="rows"></tbody></table></div>
 <div class="bar"><button id="prev">上一页</button><span id="page"></span><button id="next">下一页</button></div>
 </section></div></main>
+<dialog id="payDialog" aria-labelledby="payTitle">
+<div class="bar"><h2 id="payTitle">每月发工资</h2><button data-close>关闭</button></div>
+<div class="pair"><label>员工<select id="payPerson"></select></label><label>工资月份<input type="month" id="payMonth"></label></div>
+<label>本月工资（元）<input id="salary" type="number" step="0.01" min="0.01" max="100000000" placeholder="填写本月工资"></label>
+<p id="claimInfo"></p><button id="goReview" class="link" hidden>去审批上月报销 →</button>
+<h2 id="payTotal"></h2><p>确认后登记发薪并生成公司支出。银行转账需另行办理。</p>
+<button class="primary" id="paySubmit">确认发薪入账</button>
+</dialog>
+<dialog id="reviewDialog" aria-labelledby="reviewTitle">
+<div class="bar"><h2 id="reviewTitle">报销审批</h2><button data-close>关闭</button></div>
+<h2 id="reviewAmount"></h2><p id="reviewInfo"></p>
+<div id="decisions">
+<label>审批意见<textarea id="reason" maxlength="500" rows="3" placeholder="驳回时请填写理由"></textarea></label>
+<div class="actions"><button id="approve" class="primary">审批通过</button><button id="reject" class="warn">驳回</button></div>
+</div>
+</dialog>
 <script>
 'use strict';
 const $=id=>document.getElementById(id);
@@ -102,7 +124,15 @@ function renderPage(){
     const tr=table.insertRow();
     cell(tr,r.month);cell(tr,r.name);cell(tr,r.kind);cell(tr,money(r.cents),'num');
     cell(tr,r.state,['待审批','已驳回'].includes(r.state)?'warn':'');
-    cell(tr,r.day||'—');cell(tr,r.memo,r.memo.includes('待核对')?'memo warn':'memo');cell(tr,r.ref);
+    cell(tr,r.day||'—');cell(tr,r.memo,r.memo.includes('待核对')?'memo warn':'memo');const action=cell(tr,'');
+    if(r.kind==='报销'){
+      tr.className='claim';
+      const button=document.createElement('button');
+      button.textContent=r.state==='待审批'&&r.id!==actor?'审批':'查看';
+      button.className='link';
+      action.append(button);
+      tr.onclick=()=>openClaim(r);
+    }
   }
 }
 function renderSummary(){
@@ -172,8 +202,8 @@ function download(title,rows){
   a.href=url;a.download=title+'_'+($('year').value||'全部年份')+($('month').value||'')+'.csv';a.click();
   setTimeout(()=>URL.revokeObjectURL(url),10000);
 }
-$('export').onclick=()=>download('费用明细',[['归属月','员工','员工ID','类型','金额','状态','报销日或付款日','说明','记录编号'],
-  ...filtered.map(r=>[r.month,r.name,r.id||'',r.kind,decimal(r.cents),r.state,r.day||'',r.memo,r.ref])]);
+$('export').onclick=()=>download('费用明细',[['归属月','员工','类型','金额','状态','报销日或付款日','说明' ],
+  ...filtered.map(r=>[r.month,r.name,r.kind,decimal(r.cents),r.state,r.day||'',r.memo])]);
 $('sumExport').onclick=()=>download('费用汇总',[[...$('summary').closest('table').querySelectorAll('th')].map(th=>th.textContent),...groups]);
 $('filters').onsubmit=e=>{e.preventDefault();apply()};
 $('filters').oninput=e=>{
@@ -190,26 +220,153 @@ $('now').onclick=()=>period(year,month);
 $('annual').onclick=()=>period(year,'');
 $('all').onclick=()=>period('','');
 options('month','全部月份',Array.from({length:12},(_,i)=>[String(i+1).padStart(2,'0'),(i+1)+'月']));
-async function load(){
+let actor,staff=[],payouts=[],csrf='',busy=false,claim,existing,claimMonth,claimCents;
+const api='https://api.ruiyuantechnology.com/api/ruiyuan';
+const payDialog=$('payDialog'),reviewDialog=$('reviewDialog');
+for(const dialog of [payDialog,reviewDialog]){
+  dialog.querySelector('[data-close]').onclick=()=>{if(!busy)dialog.close()};
+  dialog.oncancel=e=>{if(busy)e.preventDefault()};
+}
+async function submitAction(dialog,action,body,message){
+  if(busy)return;
+  busy=true;
+  dialog.querySelectorAll('button,input,select,textarea').forEach(el=>el.disabled=true);
+  try{
+    const response=await fetch(api+'/expenses/employee-'+action,{
+      method:'POST',credentials:'include',cache:'no-store',signal:AbortSignal.timeout(25000),
+      headers:{'Content-Type':'application/json','X-Ruiyuan-CSRF':csrf},
+      body:JSON.stringify(body)
+    });
+    const data=await response.json();
+    if(!response.ok){
+      alert(data.error||'提交失败，请刷新核对');
+      if(response.status!==409&&response.status!==401)return;
+      message='已刷新，请核对当前记录。';
+    }
+  }catch{
+    message='提交结果暂未确认，请核对最新状态后再操作。';
+  }finally{
+    busy=false;
+    dialog.querySelectorAll('button,input,select,textarea').forEach(el=>el.disabled=false);
+    if(dialog===payDialog)updatePay();
+  }
+  dialog.close();
+  await load(message);
+}
+function openClaim(row){
+  claim=row;
+  const actionable=row.state==='待审批'&&row.id!==actor;
+  $('reviewTitle').textContent=actionable?'报销审批':'报销详情';
+  $('reviewAmount').textContent=row.name+' · '+money(row.cents);
+  $('reviewInfo').textContent=(row.day||row.month)+' · '+row.state+' · '+row.memo+
+    (row.id===actor&&row.state==='待审批'?' · 请由其他管理员审批':'');
+  $('reason').value='';
+  $('decisions').hidden=!actionable;
+  reviewDialog.showModal();
+}
+function decide(decision){
+  const note=$('reason').value.trim();
+  if(decision==='rejected'&&!note){$('reason').focus();alert('请填写驳回理由');return}
+  const label=decision==='approved'?'通过':'驳回';
+  if(confirm('确认'+label+' '+claim.name+' 的 '+money(claim.cents)+' 报销？')){
+    submitAction(reviewDialog,'review',{id:claim.ref,employee_id:claim.id,cents:String(claim.cents),decision,note},claim.name+' 的报销已'+label);
+  }
+}
+$('approve').onclick=()=>decide('approved');
+$('reject').onclick=()=>decide('rejected');
+function salaryCents(){
+  const input=$('salary');
+  if(!/^[0-9]{1,9}([.][0-9]{1,2})?$/.test(input.value)||!input.validity.valid)return 0n;
+  const [whole,fraction='']=input.value.split('.');
+  return BigInt(whole)*100n+BigInt(fraction.padEnd(2,'0'));
+}
+function totalPay(){
+  const amount=existing?BigInt(existing.salary):salaryCents();
+  $('payTotal').textContent='合计 '+money(amount+claimCents);
+}
+function updatePay(){
+  const id=$('payPerson').value,m=$('payMonth').value;
+  existing=payouts.find(p=>p.employee===id&&p.month===m);
+  const salary=$('salary');
+  salary.readOnly=!!existing;
+  if(existing)salary.value=decimal(BigInt(existing.salary));
+  $('paySubmit').disabled=true;
+  $('goReview').hidden=true;
+  $('payTotal').textContent='';
+  if(!id||!m||m>today.slice(0,7)){
+    $('claimInfo').textContent='请选择员工和有效工资月份';return;
+  }
+  const [y,n]=m.split('-').map(Number);
+  claimMonth=existing?.claimMonth||(n===1?(y-1)+'-12':y+'-'+String(n-1).padStart(2,'0'));
+  const rows=entries.filter(r=>r.id===id&&r.kind==='报销'&&r.month===claimMonth);
+  claimCents=existing?BigInt(existing.claims):sum(rows)[1];
+  const pending=rows.filter(r=>r.state==='待审批').length;
+  const posted=existing?.state==='posted';
+  const conflict=!existing&&payouts.some(p=>p.employee===id&&p.claimMonth===claimMonth);
+  const status=posted?'已入账':conflict?'该报销月已结算':pending?pending+' 笔待审批':existing?'已核准，待入账':'待登记';
+  $('claimInfo').textContent=claimMonth+' 已批报销 '+money(claimCents)+' · '+status;
+  $('goReview').hidden=!pending||posted||conflict;
+  $('paySubmit').disabled=posted||conflict||pending>0;
+  $('paySubmit').textContent=posted?'已入账':existing?'确认已核准记录入账':'确认发薪入账';
+  totalPay();
+}
+$('payOpen').onclick=()=>{
+  options('payPerson','请选择员工',staff.filter(s=>s.status==='active'&&s.id!==actor).map(s=>[s.id,s.label]));
+  $('payPerson').value=$('person').value;
+  $('payMonth').max=today.slice(0,7);
+  $('payMonth').value=$('year').value&&$('month').value?$('year').value+'-'+$('month').value:today.slice(0,7);
+  $('salary').value='';
+  updatePay();payDialog.showModal();
+};
+$('payPerson').onchange=$('payMonth').onchange=()=>{$('salary').value='';updatePay()};
+$('salary').oninput=totalPay;
+$('paySubmit').onclick=()=>{
+  const amount=existing?BigInt(existing.salary):salaryCents();
+  if(!existing&&amount<=0n){alert('请输入大于零的工资，最多两位小数');return}
+  const id=$('payPerson').value,m=$('payMonth').value,name=$('payPerson').selectedOptions[0].text;
+  if(!confirm(name+' · '+m+' 工资 '+money(amount)+'\n'+claimMonth+' 报销 '+money(claimCents)+'\n确认登记合计 '+money(amount+claimCents)+'？'))return;
+  submitAction(payDialog,'pay',{employee_id:id,month:m+'-01',salary:decimal(amount),existing:existing?.ref,
+    claim_cents:String(claimCents),claim_month:claimMonth},name+' '+m+' 工资已登记，合计入账 '+money(amount+claimCents));
+};
+function pendingList(id='',period=''){
+  $('scope').value='staff';$('name').value='';$('word').value='';$('person').value=id;
+  $('year').value=period.slice(0,4);$('month').value=period.slice(5);
+  $('kind').value='报销';$('state').value='待审批';apply();$('title').scrollIntoView();
+}
+$('goReview').onclick=()=>{payDialog.close();pendingList($('payPerson').value,claimMonth)};
+$('pending').onclick=()=>pendingList();
+
+async function load(message=''){
+  $('payOpen').disabled=$('pending').disabled=true;
+
   $('notice').textContent='正在加载费用记录…';
   $('report').hidden=true;$('refresh').disabled=true;
   try{
-    const response=await fetch('https://api.ruiyuantechnology.com/api/ruiyuan/expenses/employee-history',
+    const session=await fetch(api+'/session',{credentials:'include',cache:'no-store',signal:AbortSignal.timeout(15000)});
+    csrf=(await session.json()).csrf_token;
+    if(!session.ok||!csrf)throw Error('请重新登录');
+    const response=await fetch(api+'/expenses/employee-history',
       {credentials:'include',cache:'no-store',signal:AbortSignal.timeout(20000)});
     const data=await response.json();
     if(!response.ok)throw Error(data.error||'读取失败');
     const names=new Map(data.staff.map(s=>[s.id,(s.name||'未命名')+(s.matches>1?' · '+s.id.slice(0,8):'')+(s.status==='active'?'':'（停用）')]));
+    actor=data.actor;
+    payouts=data.payouts;
+    if(!actor||!Array.isArray(payouts))throw Error('请先执行配套 SQL');
+    staff=data.staff.map(s=>({...s,label:names.get(s.id)}));
     entries=data.rows.map(r=>({...r,cents:BigInt(r.cents),name:names.get(r.id)||'未匹配'}));
     for(const [id,label,items] of [['person','全部员工',[...names]],['year','全部年份',[...new Set([year,...entries.map(r=>r.month.slice(0,4))])].sort().reverse().map(y=>[y,y+'年'])]]){
       const before=$(id).value;
       options(id,label,items);
       if(items.some(([key])=>key===before))$(id).value=before;
     }
-    apply();$('report').hidden=false;$('notice').textContent='';
-  }catch(error){$('notice').textContent=error.message+'，请检查登录状态后刷新。'}
+    apply();$('report').hidden=false;$('notice').textContent=message;
+    $('pending').textContent='待审批报销（'+entries.filter(r=>r.state==='待审批').length+'）';
+    $('payOpen').disabled=$('pending').disabled=false;
+  }catch(error){$('notice').textContent=message+' '+error.message+'，请刷新核对。'}
   finally{$('refresh').disabled=false}
 }
-$('refresh').onclick=load;
-window.addEventListener('pagehide',()=>{$('report').hidden=true});
-window.addEventListener('pageshow',load);
+$('refresh').onclick=()=>load();
+window.addEventListener('pagehide',()=>{payDialog.close();reviewDialog.close();$('report').hidden=true});
+window.addEventListener('pageshow',()=>load());
 </script></html>
