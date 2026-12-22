@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>瑞渊办公｜车辆管理</title>
+<style>
+:root{--deep:#164b3d;--ink:#164a45;--line:#d9ded7;--paper:#f6f1e7;--panel:#e9f0e9}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font-family:system-ui,-apple-system,"Microsoft YaHei",sans-serif}
+[hidden]{display:none!important}
+header{background:var(--deep);color:white;padding:19px 5%;border-bottom:3px solid #2a6c60}
+.top{max-width:1380px;margin:auto;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.brand{font-size:23px;font-weight:750}.brand small{display:block;font-size:10px;font-weight:400;color:#c9dfd0;letter-spacing:2px}
+.actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.actions a,.actions button{color:white;background:transparent;border:1px solid #ffffff88;text-decoration:none}
+main{max-width:1000px;margin:34px auto;padding:0 20px}
+h1{font-size:28px;font-weight:600;letter-spacing:2px;margin:0 0 18px;padding-bottom:13px;border-bottom:1px solid var(--line)}
+h2{font-size:17px;margin:0 0 14px}
+.module{background:var(--panel);border:1px solid #8ab0a5;border-top:3px solid #176052;padding:22px;margin-bottom:18px}
+form{display:flex;align-items:end;gap:12px;flex-wrap:wrap}label{display:block;font-size:14px;margin-bottom:7px}
+.field{flex:1;min-width:180px}input{width:100%;padding:11px 12px;border:1px solid #a3b7aa;border-radius:5px;font:inherit;background:#fff;color:var(--ink);text-transform:uppercase}
+button,.actions a,.gate-link{background:var(--deep);color:white;border:1px solid var(--deep);border-radius:5px;padding:10px 15px;font:inherit;font-size:14px;cursor:pointer}
+button:disabled,input:disabled{opacity:.55;cursor:not-allowed}
+.list-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px}.list-head h2{margin:0}
+.table-wrap{overflow:auto}table{border-collapse:collapse;width:100%;background:#fffcf8;text-align:left}
+th,td{padding:13px 15px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{background:#dce9df;font-size:13px}td:nth-child(2){font-weight:650;letter-spacing:1px}
+.delete{background:transparent;color:#9f3c36;border:1px solid #d2aaa2}.empty{font-weight:400;color:#74847c;text-align:center}
+#gate{min-height:65vh;display:grid;place-items:center;padding:20px}
+#gate .box{background:white;border:1px solid #dce8df;border-radius:9px;padding:30px;max-width:460px;text-align:center}
+#gate .box a{display:inline-block;text-decoration:none;margin:8px}
+#gateMessage{line-height:1.7}
+#status{min-height:22px;margin:12px 0 0;font-size:14px;line-height:1.5}
+#status[data-error="true"]{color:#9f3c36}
+@media(max-width:540px){main{margin:22px auto;padding:0 12px}.module{padding:15px}h1{font-size:23px}.field{min-width:100%}form button{width:100%}th,td{padding:10px}.actions{gap:8px}}
+</style>
+</head>
+<body>
+<section id="gate"><div class="box">
+<h2>瑞渊办公系统</h2><p id="gateMessage">正在验证管理员身份……</p>
+<a class="gate-link" href="/login.html">返回登录</a>
+<button id="retry" type="button">重新验证</button>
+</div></section>
+<div id="app" hidden>
+<header><div class="top"><div class="brand">瑞渊办公<small>RUIYUAN · MANAGEMENT</small></div>
+<div class="actions"><span id="username"></span><a href="/wholemanagement.html">返回管理工作台</a><button id="logout" type="button">退出登录</button></div>
+</div></header>
+<main>
+<h1>车辆管理</h1>
+<section class="module">
+<h2>新增车辆</h2>
+<form id="vehicleForm">
+<div class="field"><label for="plate">车牌号码</label>
+<input id="plate" required maxlength="24" autocomplete="off" placeholder="例如：苏F12345"></div>
+<button id="add" type="submit">新增车辆</button>
+</form>
+<p id="status" role="status" aria-live="polite"></p>
+</section>
+<section class="module">
+<div class="list-head"><h2>车辆列表（<span id="count">0</span> 辆）</h2><button id="refresh" type="button">刷新列表</button></div>
+<div class="table-wrap"><table><thead><tr><th scope="col">序号</th><th scope="col">车牌号码</th><th scope="col">操作</th></tr></thead>
+<tbody id="rows"><tr><td colspan="3" class="empty">正在读取……</td></tr></tbody></table></div>
+</section>
+</main>
+</div>
+<script>
+'use strict';
+const API='https://api.ruiyuantechnology.com/api/ruiyuan';
+const $=id=>document.getElementById(id);
+let csrf='',verified=false,busy=false,vehicles=[];
+async function api(path,options={}){
+ const c=new AbortController(),t=setTimeout(()=>c.abort(),15000);
+ try{
+  const r=await fetch(API+path,{...options,credentials:'include',cache:'no-store',headers:{Accept:'application/json',...options.headers},signal:c.signal});
+  const d=await r.json();
+  if(!r.ok){const e=new Error(d.error||'接口不可用');e.status=r.status;throw e;}
+  return d;
+ }finally{clearTimeout(t);}
+}
+function post(path,body){return api(path,{method:'POST',headers:{'Content-Type':'application/json','X-Ruiyuan-CSRF':csrf},body:JSON.stringify(body)});}
+function status(message,error=false){$('status').textContent=message;$('status').dataset.error=String(error);}
+function lock(value){
+ busy=value;
+ $('plate').disabled=value;$('add').disabled=value;$('refresh').disabled=value;$('logout').disabled=value;
+ $('rows').querySelectorAll('button').forEach(b=>b.disabled=value);
+}
+function gate(message){
+ verified=false;csrf='';vehicles=[];$('app').hidden=true;$('gate').hidden=false;$('gateMessage').textContent=message;
+ render();
+}
+function render(){
+ $('count').textContent=vehicles.length;
+ const rows=$('rows');rows.replaceChildren();
+ if(!vehicles.length){
+  const tr=document.createElement('tr'),td=document.createElement('td');td.colSpan=3;td.className='empty';td.textContent='暂无车辆';tr.append(td);rows.append(tr);return;
+ }
+ vehicles.forEach((v,i)=>{
+  const tr=document.createElement('tr');
+  const no=document.createElement('td'),plate=document.createElement('td'),op=document.createElement('td'),del=document.createElement('button');
+  no.textContent=String(i+1);plate.textContent=v.ruiyuan_plate;
+  del.type='button';del.className='delete';del.textContent='删除';del.disabled=busy;
+  del.addEventListener('click',()=>removeVehicle(v));
+  op.append(del);tr.append(no,plate,op);rows.append(tr);
+ });
+}
+async function loadList(){
+ const data=await api('/vehicles');
+ if(!Array.isArray(data.ruiyuan_vehicles))throw Error('车辆列表响应格式错误');
+ vehicles=data.ruiyuan_vehicles;render();
+}
+function reportError(e){
+ if(e.status===401||e.status===403){gate(e.message+'，请重新验证。');return;}
+ status(e.name==='AbortError'?'请求超时，请刷新列表核对结果。':e.message,true);
+}
+async function verify(){
+ if(busy)return;
+ gate('正在验证管理员身份……');$('retry').disabled=true;lock(true);
+ try{
+  const d=await api('/session');
+  if(!d.user){gate('请先登录');return;}
+  if(d.user.must_change_password!==false){gate('请先修改初始密码');return;}
+  if(d.user.role!=='admin'){gate('当前账号不是管理员，无权访问车辆管理');return;}
+  if(!d.csrf_token){gate('会话校验失败，请重新登录');return;}
+  csrf=d.csrf_token;$('username').textContent=d.user.full_name||d.user.username||'管理员';
+  await loadList();verified=true;status('');$('gate').hidden=true;$('app').hidden=false;
+ }catch(e){gate('验证或读取车辆失败：'+e.message);}
+ finally{lock(false);$('retry').disabled=false;}
+}
+function normalizePlate(s){return s.replace(/[\s·•・]+/g,'').toUpperCase();}
+$('vehicleForm').addEventListener('submit',async e=>{
+ e.preventDefault();if(!verified||busy)return;
+ const plate=normalizePlate($('plate').value);
+ if(!/^[A-Z0-9一-龥]{2,12}$/.test(plate)){status('请输入2至12位汉字、字母或数字组成的车牌号码。',true);return;}
+ lock(true);status('正在保存……');
+ try{
+  await post('/vehicles/create',{ruiyuan_plate:plate});
+  $('plate').value='';
+  try{await loadList();status('车辆新增成功。');}
+  catch(e){if(e.status===401||e.status===403)reportError(e);else status('车辆已保存，但列表刷新失败，请点击刷新列表。',true);}
+ }catch(e){reportError(e);}
+ finally{lock(false);if(verified)$('plate').focus();}
+});
+async function removeVehicle(v){
+ if(!verified||busy)return;
+ if(!window.confirm('确定删除车辆 '+v.ruiyuan_plate+'？删除后无法恢复。'))return;
+ lock(true);status('正在删除……');
+ try{
+  await post('/vehicles/delete',{ruiyuan_id:v.ruiyuan_id});
+  vehicles=vehicles.filter(item=>item.ruiyuan_id!==v.ruiyuan_id);render();
+  try{await loadList();status('车辆删除成功。');}
+  catch(e){if(e.status===401||e.status===403)reportError(e);else status('车辆已删除，但列表刷新失败，请点击刷新列表。',true);}
+ }catch(e){reportError(e);}
+ finally{lock(false);}
+}
+$('refresh').onclick=async()=>{
+ if(!verified||busy)return;lock(true);status('正在刷新……');
+ try{await loadList();status('列表已刷新。');}catch(e){reportError(e);}finally{lock(false);}
+};
+$('retry').onclick=verify;
+$('logout').onclick=async()=>{
+ if(!verified||busy)return;lock(true);
+ try{await post('/logout',{});location.replace('/login.html');}catch(e){reportError(e);}finally{lock(false);}
+};
+window.addEventListener('pageshow',verify);
+</script>
+</body>
+</html>
